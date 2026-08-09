@@ -1,9 +1,0 @@
-Provedor : Chatterbox (Chatterbox TTS (Docker))
-Tipo     : SelfHosted
-Status   : Failed
-HTTP     : -
-Tempo    : 4128 ms
-Tentativas: 1
-
-Erro:
-Conexão recusada — o container/serviço não está ouvindo nessa porta.

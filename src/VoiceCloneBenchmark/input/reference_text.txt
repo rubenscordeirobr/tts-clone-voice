@@ -1,1 +1,0 @@
-Este e um audio sintetico de teste usado apenas para validar o pipeline do benchmark.

@@ -1,9 +1,0 @@
-Provedor : CosyVoice2 (CosyVoice 2 (Docker))
-Tipo     : SelfHosted
-Status   : Failed
-HTTP     : -
-Tempo    : 4112 ms
-Tentativas: 1
-
-Erro:
-Conexão recusada — o container/serviço não está ouvindo nessa porta.
