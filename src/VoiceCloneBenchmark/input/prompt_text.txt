@@ -1,0 +1,1 @@
+A clonagem de voz zero-shot permite reproduzir o timbre de uma pessoa a partir de poucos segundos de áudio. Este texto é usado para comparar, em condições idênticas, a latência e a qualidade de cada provedor testado.

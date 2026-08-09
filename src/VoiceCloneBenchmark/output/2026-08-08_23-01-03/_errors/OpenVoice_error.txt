@@ -1,0 +1,9 @@
+Provedor : OpenVoice (OpenVoice v2 / MeloTTS (Docker))
+Tipo     : SelfHosted
+Status   : Failed
+HTTP     : -
+Tempo    : 4112 ms
+Tentativas: 1
+
+Erro:
+Conexão recusada — o container/serviço não está ouvindo nessa porta.
