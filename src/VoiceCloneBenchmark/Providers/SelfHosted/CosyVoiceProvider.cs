@@ -47,7 +47,8 @@ public sealed class CosyVoiceProvider(
     {
         // Sem prompt_text o CosyVoice degrada muito; avisamos mas não bloqueamos,
         // pois algumas builds fazem ASR automático da referência.
-        if (string.IsNullOrWhiteSpace(Input?.ReferenceTranscript))
+        // Só avisa quando a entrada já foi carregada — em `--list` ela ainda não existe.
+        if (Input is not null && string.IsNullOrWhiteSpace(Input.ReferenceTranscript))
             Logger.LogWarning(
                 "{Provider}: 'reference_text.txt' ausente — o CosyVoice2 exige prompt_text para bons resultados.",
                 ProviderName);

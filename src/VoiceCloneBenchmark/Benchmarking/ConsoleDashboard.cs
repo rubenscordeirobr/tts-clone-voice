@@ -157,7 +157,7 @@ public sealed class ConsoleDashboard(IOptions<BenchmarkOptions> options)
     private static string DescribeCompletion(VoiceCloneResult? result) => result switch
     {
         null => string.Empty,
-        { IsSuccess: true } r => $"[green]✓ {r.ElapsedMilliseconds:N0} ms[/]",
+        { IsSuccess: true } r => $"[green]✓ {Ms(r.ElapsedMilliseconds)} ms[/]",
         { Status: VoiceCloneStatus.Timeout } => "[yellow]⏱ timeout[/]",
         { Status: VoiceCloneStatus.Cancelled } => "[grey]🚫 cancelado[/]",
         _ => "[red]✗ falha[/]"
@@ -170,7 +170,7 @@ public sealed class ConsoleDashboard(IOptions<BenchmarkOptions> options)
 
         var result = update.Result;
         var status = result.IsSuccess ? "OK  " : "FAIL";
-        Console.WriteLine($"[{status}] {result.ProviderName,-14} {result.ElapsedMilliseconds,7:N0} ms  {result.ErrorMessage}");
+        Console.WriteLine($"[{status}] {result.ProviderName,-14} {Ms(result.ElapsedMilliseconds),7} ms  {result.ErrorMessage}");
     }
 
     // -----------------------------------------------------------------------------
@@ -189,9 +189,17 @@ public sealed class ConsoleDashboard(IOptions<BenchmarkOptions> options)
         RenderSummary(report, outputDirectory);
     }
 
+    /// <summary>
+    /// Tabela adaptativa: em terminais estreitos as colunas secundárias são omitidas
+    /// em vez de quebrarem o texto e tornarem o relatório ilegível.
+    /// </summary>
     private static void RenderResultsTable(BenchmarkReport report)
     {
-        var showPercentiles = report.Settings.RunsPerProvider > 1;
+        var width = AnsiConsole.Profile.Width;
+        var showPercentiles = report.Settings.RunsPerProvider > 1 && width >= 110;
+        var showBreakdown = width >= 100;   // Prep / Síntese
+        var showAudioInfo = width >= 120;   // Áudio / RTF
+        var showFileName = width >= 140;
 
         var table = new Table()
             .Border(TableBorder.Rounded)
@@ -199,23 +207,33 @@ public sealed class ConsoleDashboard(IOptions<BenchmarkOptions> options)
             .Title("[bold]Provedores de clonagem de voz[/]");
 
         table.AddColumn(new TableColumn("[grey]#[/]").RightAligned().Width(3));
-        table.AddColumn(new TableColumn("[bold]Provedor[/]"));
-        table.AddColumn(new TableColumn("[grey]Tipo[/]").Centered());
-        table.AddColumn(new TableColumn("[grey]Status[/]").Centered());
-        table.AddColumn(new TableColumn("[bold]Tempo (ms)[/]").RightAligned());
+        table.AddColumn(new TableColumn("[bold]Provedor[/]").NoWrap());
+        table.AddColumn(new TableColumn("[grey]Tipo[/]").Centered().NoWrap());
+        table.AddColumn(new TableColumn("[grey]Status[/]").Centered().NoWrap());
+        table.AddColumn(new TableColumn("[bold]ms[/]").RightAligned().NoWrap());
 
         if (showPercentiles)
         {
-            table.AddColumn(new TableColumn("[grey]min[/]").RightAligned());
-            table.AddColumn(new TableColumn("[grey]p95[/]").RightAligned());
+            table.AddColumn(new TableColumn("[grey]min[/]").RightAligned().NoWrap());
+            table.AddColumn(new TableColumn("[grey]p95[/]").RightAligned().NoWrap());
         }
 
-        table.AddColumn(new TableColumn("[grey]Prep[/]").RightAligned());
-        table.AddColumn(new TableColumn("[grey]Síntese[/]").RightAligned());
-        table.AddColumn(new TableColumn("[grey]Áudio[/]").RightAligned());
-        table.AddColumn(new TableColumn("[grey]RTF[/]").RightAligned());
-        table.AddColumn(new TableColumn("[grey]Sucesso[/]").Centered());
-        table.AddColumn(new TableColumn("[grey]Arquivo[/]"));
+        if (showBreakdown)
+        {
+            table.AddColumn(new TableColumn("[grey]prep[/]").RightAligned().NoWrap());
+            table.AddColumn(new TableColumn("[grey]síntese[/]").RightAligned().NoWrap());
+        }
+
+        if (showAudioInfo)
+        {
+            table.AddColumn(new TableColumn("[grey]Áudio[/]").RightAligned().NoWrap());
+            table.AddColumn(new TableColumn("[grey]RTF[/]").RightAligned().NoWrap());
+        }
+
+        table.AddColumn(new TableColumn("[grey]OK[/]").Centered().NoWrap());
+
+        if (showFileName)
+            table.AddColumn(new TableColumn("[grey]Arquivo[/]").NoWrap());
 
         foreach (var aggregate in report.Aggregates)
         {
@@ -229,8 +247,8 @@ public sealed class ConsoleDashboard(IOptions<BenchmarkOptions> options)
                     { } r => r.ToString(CultureInfo.InvariantCulture),
                     null => "[grey]–[/]"
                 },
-                Markup.Escape(aggregate.DisplayName),
-                aggregate.Kind == ProviderKind.Cloud ? "[blue]☁ cloud[/]" : "[magenta]🐳 local[/]",
+                Markup.Escape(Shorten(aggregate.DisplayName, showFileName ? 36 : 26)),
+                aggregate.Kind == ProviderKind.Cloud ? "[blue]☁[/]" : "[magenta]🐳[/]",
                 RenderStatus(aggregate.Status),
                 RenderLatency(aggregate.AverageMilliseconds, aggregate.Rank)
             };
@@ -241,26 +259,40 @@ public sealed class ConsoleDashboard(IOptions<BenchmarkOptions> options)
                 cells.Add(Dim(aggregate.P95Milliseconds));
             }
 
-            cells.Add(Dim(aggregate.AveragePreparationMilliseconds));
-            cells.Add(Dim(aggregate.AverageSynthesisMilliseconds));
-            cells.Add(aggregate.AverageAudioDurationSeconds is { } seconds
-                ? $"[grey]{seconds.ToString("0.0", CultureInfo.InvariantCulture)}s {aggregate.AudioFormat}[/]"
-                : "[grey]–[/]");
-            cells.Add(aggregate.AverageRealTimeFactor is { } rtf
-                ? RenderRealTimeFactor(rtf)
-                : "[grey]–[/]");
-            cells.Add(aggregate.Runs == 0
-                ? "[grey]–[/]"
-                : $"{aggregate.SuccessCount}/{aggregate.Runs}");
-            cells.Add(aggregate.FirstOutputFilePath is null
-                ? "[grey]–[/]"
-                : $"[grey]{Markup.Escape(Path.GetFileName(aggregate.FirstOutputFilePath))}[/]");
+            if (showBreakdown)
+            {
+                cells.Add(Dim(aggregate.AveragePreparationMilliseconds));
+                cells.Add(Dim(aggregate.AverageSynthesisMilliseconds));
+            }
+
+            if (showAudioInfo)
+            {
+                cells.Add(aggregate.AverageAudioDurationSeconds is { } seconds
+                    ? $"[grey]{seconds.ToString("0.0", CultureInfo.InvariantCulture)}s[/]"
+                    : "[grey]–[/]");
+                cells.Add(aggregate.AverageRealTimeFactor is { } rtf ? RenderRealTimeFactor(rtf) : "[grey]–[/]");
+            }
+
+            cells.Add(aggregate.Runs == 0 ? "[grey]–[/]" : $"{aggregate.SuccessCount}/{aggregate.Runs}");
+
+            if (showFileName)
+            {
+                cells.Add(aggregate.FirstOutputFilePath is null
+                    ? "[grey]–[/]"
+                    : $"[grey]{Markup.Escape(Path.GetFileName(aggregate.FirstOutputFilePath))}[/]");
+            }
 
             table.AddRow(cells.ToArray());
         }
 
         AnsiConsole.Write(table);
+
+        if (!showFileName)
+            AnsiConsole.MarkupLine("[grey]Colunas omitidas por largura do terminal — o relatório completo está em summary_report.md.[/]");
     }
+
+    private static string Shorten(string value, int maxLength)
+        => value.Length <= maxLength ? value : value[..(maxLength - 1)] + "…";
 
     private static void RenderLatencyChart(BenchmarkReport report)
     {
@@ -338,17 +370,17 @@ public sealed class ConsoleDashboard(IOptions<BenchmarkOptions> options)
         var grid = new Grid().AddColumn(new GridColumn().NoWrap().PadRight(2)).AddColumn();
 
         grid.AddRow("[grey]Duração da rodada[/]",
-            $"[bold]{report.TotalElapsedMilliseconds:N0} ms[/] [grey](execução simultânea — equivale ao provedor mais lento)[/]");
+            $"[bold]{Ms(report.TotalElapsedMilliseconds)} ms[/] [grey](execução simultânea — equivale ao provedor mais lento)[/]");
         grid.AddRow("[grey]Taxa de sucesso[/]",
             $"[{successColor}]{totals.SuccessRate:P0}[/] [grey]({totals.RunsSucceeded}/{totals.RunsTotal} execuções)[/]");
         grid.AddRow("[grey]Provedores[/]",
             $"[green]{totals.ProvidersExecuted}[/] executados · [grey]{totals.ProvidersSkipped} pulados/desabilitados de {totals.ProvidersRegistered}[/]");
 
         if (totals.FastestProvider is not null)
-            grid.AddRow("[grey]Mais rápido[/]", $"[bold green]{Markup.Escape(totals.FastestProvider)}[/] [grey]({totals.FastestMilliseconds:N0} ms)[/]");
+            grid.AddRow("[grey]Mais rápido[/]", $"[bold green]{Markup.Escape(totals.FastestProvider)}[/] [grey]({Ms(totals.FastestMilliseconds ?? 0)} ms)[/]");
 
         if (totals.SlowestProvider is not null)
-            grid.AddRow("[grey]Mais lento[/]", $"[bold]{Markup.Escape(totals.SlowestProvider)}[/] [grey]({totals.SlowestMilliseconds:N0} ms)[/]");
+            grid.AddRow("[grey]Mais lento[/]", $"[bold]{Markup.Escape(totals.SlowestProvider)}[/] [grey]({Ms(totals.SlowestMilliseconds ?? 0)} ms)[/]");
 
         grid.AddRow("[grey]Arquivos[/]", $"[link]{Markup.Escape(outputDirectory)}[/]");
         grid.AddRow("[grey]Relatório[/]", "[grey]summary_report.json" + (_options.WriteMarkdownReport ? " · summary_report.md" : string.Empty) + "[/]");
@@ -407,17 +439,23 @@ public sealed class ConsoleDashboard(IOptions<BenchmarkOptions> options)
         _ => status.ToString()
     };
 
+    /// <summary>
+    /// Milissegundos SEM separador de milhar: "1.107" seria lido como 1107 em pt-BR
+    /// e como 1,107 em en-US. Em um relatório de latência essa ambiguidade é inaceitável.
+    /// </summary>
+    private static string Ms(double value) => Math.Round(value).ToString("0", CultureInfo.InvariantCulture);
+
     private static string RenderLatency(double? value, int? rank)
     {
         if (value is null)
             return "[grey]–[/]";
 
-        var formatted = value.Value.ToString("N0", CultureInfo.InvariantCulture);
+        var formatted = Ms(value.Value);
         return rank == 1 ? $"[bold green]{formatted}[/]" : formatted;
     }
 
     private static string Dim(double? value)
-        => value is null ? "[grey]–[/]" : $"[grey]{value.Value.ToString("N0", CultureInfo.InvariantCulture)}[/]";
+        => value is null ? "[grey]–[/]" : $"[grey]{Ms(value.Value)}[/]";
 
     /// <summary>RTF &lt; 1 significa geração mais rápida que o tempo real — o ideal.</summary>
     private static string RenderRealTimeFactor(double rtf)

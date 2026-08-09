@@ -68,7 +68,7 @@ public sealed class BenchmarkReportWriter(IOptions<BenchmarkOptions> options, IL
         builder.AppendLine();
         builder.AppendLine($"- **ID:** `{report.BenchmarkId}`");
         builder.AppendLine($"- **Início (UTC):** {report.StartedAtUtc:yyyy-MM-dd HH:mm:ss}");
-        builder.AppendLine($"- **Duração total da rodada:** {report.TotalElapsedMilliseconds:N0} ms");
+        builder.AppendLine($"- **Duração total da rodada:** {report.TotalElapsedMilliseconds.ToString("0", ci)} ms");
         builder.AppendLine($"- **Máquina:** {report.Environment.MachineName} — {report.Environment.OperatingSystem} ({report.Environment.ProcessorCount} vCPU)");
         builder.AppendLine($"- **Runtime:** {report.Environment.RuntimeVersion}");
         builder.AppendLine();
@@ -133,7 +133,10 @@ public sealed class BenchmarkReportWriter(IOptions<BenchmarkOptions> options, IL
 
         return builder.ToString();
 
-        static string Format(double? value) => value is null ? "–" : value.Value.ToString("N0", CultureInfo.InvariantCulture);
+        // Sem separador de milhar: evita que "1.107" seja lido como 1,107 (ou vice-versa)
+        // dependendo da cultura de quem abre o relatório.
+        static string Format(double? value)
+            => value is null ? "–" : Math.Round(value.Value).ToString("0", CultureInfo.InvariantCulture);
     }
 
     private static string DescribeStatus(VoiceCloneStatus status) => status switch

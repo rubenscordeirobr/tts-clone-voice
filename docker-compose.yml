@@ -1,0 +1,166 @@
+# =====================================================================================
+#  VoiceCloneBenchmark — containers de clonagem de voz zero-shot
+#
+#  Suba tudo:            docker compose up -d
+#  Suba um só:           docker compose up -d chatterbox
+#  Veja os logs:         docker compose logs -f xtts
+#  Derrube tudo:         docker compose down
+#
+#  ⚠ REQUISITOS
+#    • GPU NVIDIA + NVIDIA Container Toolkit (todos os modelos rodam em CPU, mas
+#      a latência fica 10–40× maior e o benchmark perde o sentido).
+#    • ~25 GB de disco para os pesos dos modelos (volumes nomeados abaixo).
+#    • A primeira execução baixa os modelos: espere alguns minutos antes de medir,
+#      ou use `--warmup` para descartar a primeira rodada.
+#
+#  As portas batem exatamente com as BaseUrl do appsettings.json.
+# =====================================================================================
+
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: 1
+            capabilities: [gpu]
+
+services:
+
+  # -----------------------------------------------------------------------------------
+  # Chatterbox TTS (Resemble AI) — appsettings: Providers:Chatterbox  ·  porta 4123
+  # Modo Multipart: aceita o WAV de referência na própria requisição (zero-shot puro).
+  # -----------------------------------------------------------------------------------
+  chatterbox:
+    image: ghcr.io/travisvn/chatterbox-tts-api:latest
+    container_name: vcb-chatterbox
+    restart: unless-stopped
+    ports:
+      - "4123:4123"
+    environment:
+      PORT: "4123"
+      DEVICE: "cuda"
+      EXAGGERATION: "0.5"
+      CFG_WEIGHT: "0.5"
+      TEMPERATURE: "0.8"
+    volumes:
+      - chatterbox-models:/cache
+      - ./src/VoiceCloneBenchmark/input:/app/voices:ro
+    <<: *gpu
+
+  # -----------------------------------------------------------------------------------
+  # XTTS v2 (Coqui) — appsettings: Providers:XTTS  ·  porta 8020
+  # Fluxo de duas etapas: /clone_speaker (extrai latentes) + /tts (sintetiza).
+  # COQUI_TOS_AGREED=1 é obrigatório: aceita a licença CPML do modelo.
+  # -----------------------------------------------------------------------------------
+  xtts:
+    image: ghcr.io/coqui-ai/xtts-streaming-server:latest-cuda121
+    container_name: vcb-xtts
+    restart: unless-stopped
+    ports:
+      - "8020:80"
+    environment:
+      COQUI_TOS_AGREED: "1"
+      NUM_THREADS: "4"
+    volumes:
+      - xtts-models:/app/tts_models
+      - ./src/VoiceCloneBenchmark/input:/app/input:ro
+    <<: *gpu
+
+  # -----------------------------------------------------------------------------------
+  # F5-TTS via LocalAI — appsettings: Providers:F5TTS  ·  porta 8080
+  #
+  # Depois de subir, registre o modelo e a voz de referência UMA vez:
+  #   docker exec -it vcb-f5tts local-ai models install f5-tts
+  #   docker cp src/VoiceCloneBenchmark/input/reference.wav vcb-f5tts:/models/reference.wav
+  # e mantenha Providers:F5TTS:VoiceId = "reference.wav".
+  #
+  # Prefere zero-shot puro (sem pré-cadastro)? Troque por um wrapper REST do F5-TTS
+  # e mude Providers:F5TTS:Mode para "Multipart".
+  # -----------------------------------------------------------------------------------
+  f5tts:
+    image: localai/localai:latest-gpu-nvidia-cuda-12
+    container_name: vcb-f5tts
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      MODELS_PATH: "/models"
+      DEBUG: "false"
+    volumes:
+      - localai-models:/models
+      - ./src/VoiceCloneBenchmark/input:/input:ro
+    <<: *gpu
+
+  # -----------------------------------------------------------------------------------
+  # OpenVoice v2 / MeloTTS — appsettings: Providers:OpenVoice  ·  porta 8081
+  #
+  # ⚠ Não existe imagem oficial publicada. Escolha um wrapper da comunidade e ajuste
+  #   `image:` abaixo, ou construa a sua a partir de https://github.com/myshell-ai/OpenVoice.
+  #   Depois confira os nomes dos campos em Providers:OpenVoice (AudioFieldName,
+  #   TextFieldName, SynthesizePath) — eles variam bastante entre forks.
+  #
+  # Por isso este serviço fica em um profile: não sobe com `docker compose up -d`.
+  #   docker compose --profile opcional up -d openvoice
+  # -----------------------------------------------------------------------------------
+  openvoice:
+    image: ghcr.io/myshell-ai/openvoice:v2
+    container_name: vcb-openvoice
+    restart: unless-stopped
+    profiles: ["opcional"]
+    ports:
+      - "8081:8080"
+    volumes:
+      - openvoice-checkpoints:/app/checkpoints
+      - ./src/VoiceCloneBenchmark/input:/app/input:ro
+    <<: *gpu
+
+  # -----------------------------------------------------------------------------------
+  # CosyVoice 2 — appsettings: Providers:CosyVoice2  ·  porta 50000
+  #
+  # Também sem imagem oficial no Docker Hub. Construa localmente:
+  #   git clone --recursive https://github.com/FunAudioLLM/CosyVoice
+  #   cd CosyVoice && docker build -t cosyvoice:2 -f runtime/python/Dockerfile .
+  # -----------------------------------------------------------------------------------
+  cosyvoice:
+    image: cosyvoice:2
+    container_name: vcb-cosyvoice
+    restart: unless-stopped
+    profiles: ["opcional"]
+    ports:
+      - "50000:50000"
+    command: >
+      python3 runtime/python/fastapi/server.py
+      --port 50000
+      --model_dir pretrained_models/CosyVoice2-0.5B
+    volumes:
+      - cosyvoice-models:/workspace/CosyVoice/pretrained_models
+    <<: *gpu
+
+  # -----------------------------------------------------------------------------------
+  # GPT-SoVITS — appsettings: Providers:GptSoVits  ·  porta 9880
+  #
+  # ⚠ Este servidor NÃO aceita upload: ele lê o WAV do próprio sistema de arquivos.
+  #   O volume abaixo monta ./src/VoiceCloneBenchmark/input em /workspace/input,
+  #   que é exatamente o valor de Providers:GptSoVits:ReferenceAudioServerPath.
+  # -----------------------------------------------------------------------------------
+  gptsovits:
+    image: xxxxx/gpt-sovits:latest
+    container_name: vcb-gptsovits
+    restart: unless-stopped
+    profiles: ["opcional"]
+    ports:
+      - "9880:9880"
+    command: python api_v2.py -a 0.0.0.0 -p 9880
+    volumes:
+      - gptsovits-models:/workspace/GPT_SoVITS/pretrained_models
+      - ./src/VoiceCloneBenchmark/input:/workspace/input:ro
+    <<: *gpu
+
+volumes:
+  chatterbox-models:
+  xtts-models:
+  localai-models:
+  openvoice-checkpoints:
+  cosyvoice-models:
+  gptsovits-models:

@@ -158,7 +158,31 @@ public sealed class BenchmarkRunner(
         await Task.Yield();
 
         if (throttle is not null)
-            await throttle.WaitAsync(cancellationToken).ConfigureAwait(false);
+        {
+            try
+            {
+                await throttle.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Cancelado enquanto aguardava vaga: registra e retorna sem lançar.
+                // Deixar a exceção escapar derrubaria o Task.WhenAll e perderíamos
+                // o relatório parcial dos provedores que já terminaram.
+                results.Add(new VoiceCloneResult
+                {
+                    ProviderName = provider.ProviderName,
+                    DisplayName = provider.DisplayName,
+                    Kind = provider.Kind,
+                    IsSuccess = false,
+                    Status = VoiceCloneStatus.Cancelled,
+                    ErrorMessage = "Cancelado antes de iniciar (aguardava vaga no limite de paralelismo).",
+                    Attempts = 0,
+                    StartedAtUtc = DateTimeOffset.UtcNow
+                });
+
+                return;
+            }
+        }
 
         try
         {
